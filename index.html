@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#000000">
+  <title>Infinity Counter</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      min-height: 100%;
+      background: #000;
+      color: #fff;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+    body {
+      min-height: 100svh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      padding: 18px;
+    }
+    .meta {
+      position: absolute;
+      top: 22px;
+      left: 0;
+      width: 100%;
+      text-align: center;
+      color: #fff;
+      font-size: 14px;
+      letter-spacing: .2px;
+    }
+    #counter {
+      width: 100%;
+      text-align: center;
+      white-space: nowrap;
+      line-height: 1;
+      font-weight: 400;
+      font-variant-numeric: tabular-nums;
+      overflow: visible;
+    }
+  </style>
+</head>
+<body>
+  <header class="meta">Started on: 30 December 2026</header>
+  <main id="counter" aria-live="off">...</main>
+
+  <script>
+    // Fixed start moment: 30 December 2026, 19:00:00 in Iran (UTC+03:30).
+    const START_TIME_MS = Date.parse("2026-12-30T15:30:00Z");
+    const STEP_MS = 500;
+    const counter = document.getElementById("counter");
+
+    let serverAnchorMs = null;
+    let performanceAnchorMs = null;
+    let syncInProgress = false;
+
+    function fitNumber(value) {
+      counter.textContent = value;
+      const availableWidth = window.innerWidth * 0.94;
+      const availableHeight = window.innerHeight * 0.72;
+
+      const canvas = fitNumber.canvas || (fitNumber.canvas = document.createElement("canvas"));
+      const ctx = canvas.getContext("2d");
+      let size = Math.max(8, Math.min(window.innerWidth * 0.20, availableHeight));
+      ctx.font = `400 ${size}px Arial`;
+      let measured = ctx.measureText(value).width;
+
+      if (measured > availableWidth) {
+        size *= availableWidth / measured;
+      }
+      size = Math.max(8, Math.min(size, availableHeight));
+      counter.style.fontSize = `${size}px`;
+    }
+
+    function render() {
+      if (serverAnchorMs === null || performanceAnchorMs === null) return;
+
+      // performance.now() is monotonic and does not follow changes to the device clock.
+      const estimatedServerNow = serverAnchorMs + (performance.now() - performanceAnchorMs);
+      const elapsed = Math.max(0, estimatedServerNow - START_TIME_MS);
+      const count = 1n + BigInt(Math.floor(elapsed / STEP_MS));
+      fitNumber(count.toString());
+    }
+
+    async function syncServerTime() {
+      if (syncInProgress) return;
+      syncInProgress = true;
+
+      const requestStart = performance.now();
+      try {
+        const response = await fetch("/.netlify/functions/time", {
+          method: "GET",
+          cache: "no-store",
+          headers: { "Accept": "application/json" }
+        });
+        if (!response.ok) throw new Error("Time service unavailable");
+
+        const data = await response.json();
+        const requestEnd = performance.now();
+        if (!Number.isFinite(data.serverTime)) throw new Error("Invalid server time");
+
+        // Use the request midpoint to reduce network-latency error.
+        serverAnchorMs = data.serverTime;
+        performanceAnchorMs = (requestStart + requestEnd) / 2;
+        render();
+      } catch (error) {
+        // Never reset the count. Keep the last synchronized estimate if available;
+        // otherwise keep the loading marker until the server can be reached.
+        if (serverAnchorMs === null) counter.textContent = "...";
+      } finally {
+        syncInProgress = false;
+      }
+    }
+
+    syncServerTime();
+    setInterval(render, 50);
+    setInterval(syncServerTime, 60000);
+    window.addEventListener("resize", render);
+  </script>
+</body>
+</html>
